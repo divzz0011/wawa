@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Chat Pro Max</title>
+
+  <style>
+    body {
+      margin:0;
+      font-family:Arial;
+      background:#050505;
+      color:white;
+    }
+
+    .topbar {
+      background:#111;
+      padding:10px;
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      box-shadow:0 0 15px #00ffcc33;
+    }
+
+    #chat {
+      height:65vh;
+      overflow:auto;
+      padding:10px;
+    }
+
+    .msg {
+      display:flex;
+      margin:10px 0;
+      gap:10px;
+    }
+
+    .me { justify-content:flex-end; }
+
+    .bubble {
+      padding:10px;
+      border-radius:12px;
+      max-width:60%;
+      background:#1a1a1a;
+      box-shadow:0 0 10px #00ffcc22;
+    }
+
+    .me .bubble {
+      background:#00ffcc22;
+      border:1px solid #00ffcc55;
+    }
+
+    img {
+      width:30px;
+      height:30px;
+      border-radius:50%;
+    }
+
+    .footer {
+      display:flex;
+      padding:10px;
+      background:#111;
+      gap:10px;
+    }
+
+    input {
+      flex:1;
+      padding:10px;
+      border-radius:8px;
+      border:none;
+    }
+
+    button {
+      background:#00ffcc;
+      border:none;
+      padding:10px;
+      border-radius:8px;
+      cursor:pointer;
+    }
+
+    #typing {
+      font-size:12px;
+      color:#aaa;
+      padding-left:10px;
+    }
+
+    .emoji-panel {
+      display:none;
+      position:absolute;
+      bottom:60px;
+      background:#111;
+      padding:10px;
+      border:1px solid #333;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="topbar">
+  <div>
+    <button onclick="login()">Login</button>
+    <span id="user"></span>
+  </div>
+
+  <div>
+    Room:
+    <input id="room" style="width:100px;">
+    <button onclick="joinRoom()">Join</button>
+  </div>
+</div>
+
+<div id="chat"></div>
+<div id="typing"></div>
+
+<div class="footer">
+  <button onclick="toggleEmoji()">😀</button>
+  <input id="msg">
+  <button onclick="sendMsg()">Send</button>
+</div>
+
+<div class="emoji-panel" id="emoji">
+  😀 😂 😍 😎 😭 👍 ❤️ 🔥
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  onSnapshot,
+  query,
+  orderBy,
+  doc,
+  setDoc,
+  getDoc
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDtCvaxeFw7aygl0SPlUDZfkEy2yf5JCNk",
+  authDomain: "wawa-ce73b.firebaseapp.com",
+  projectId: "wawa-ce73b",
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+const provider = new GoogleAuthProvider();
+
+let user = null;
+let room = "";
+
+// LOGIN
+window.login = async () => {
+  const res = await signInWithPopup(auth, provider);
+  user = res.user;
+
+  document.getElementById("user").innerHTML =
+    `<img src="${user.photoURL}" width="20"> ${user.displayName}`;
+};
+
+// JOIN ROOM (LOCK 2 USER)
+window.joinRoom = async () => {
+  room = document.getElementById("room").value;
+
+  const usersRef = collection(db, "rooms", room, "users");
+  const snap = await getDoc(doc(db, "rooms", room));
+
+  const usersSnap = await getDoc(doc(db, "rooms", room, "meta"));
+
+  const metaRef = doc(db, "rooms", room, "meta");
+
+  const meta = await getDoc(metaRef);
+
+  if (meta.exists() && meta.data().count >= 2) {
+    alert("Room penuh (2 orang saja)");
+    return;
+  }
+
+  await setDoc(doc(db, "rooms", room, "users", user.uid), {
+    name: user.displayName,
+    photo: user.photoURL,
+    lastSeen: Date.now()
+  }, { merge: true });
+
+  await setDoc(metaRef, {
+    count: meta.exists() ? meta.data().count + 1 : 1
+  }, { merge: true });
+
+  listenChat();
+};
+
+// SEND MESSAGE + READ STATUS
+window.sendMsg = async () => {
+  const text = document.getElementById("msg").value;
+
+  await addDoc(collection(db, "rooms", room, "messages"), {
+    text,
+    uid: user.uid,
+    name: user.displayName,
+    photo: user.photoURL,
+    time: Date.now(),
+    seen: false
+  });
+
+  document.getElementById("msg").value = "";
+};
+
+// CHAT LISTENER
+function listenChat() {
+  const q = query(collection(db, "rooms", room, "messages"), orderBy("time"));
+
+  onSnapshot(q, (snap) => {
+    const chat = document.getElementById("chat");
+    chat.innerHTML = "";
+
+    snap.forEach(d => {
+      const m = d.data();
+      const isMe = m.uid === user.uid;
+
+      chat.innerHTML += `
+        <div class="msg ${isMe ? "me" : ""}">
+          <img src="${m.photo}">
+          <div class="bubble">
+            <b>${m.name}</b><br>
+            ${m.text}
+            <div style="font-size:10px;opacity:0.6">
+              ${isMe ? (m.seen ? "✓✓ dibaca" : "✓ terkirim") : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    markAsSeen();
+  });
+}
+
+// MARK AS READ
+async function markAsSeen() {
+  const q = query(collection(db, "rooms", room, "messages"));
+
+  onSnapshot(q, async (snap) => {
+    snap.forEach(async d => {
+      const data = d.data();
+      if (data.uid !== user.uid && !data.seen) {
+        await setDoc(doc(db, "rooms", room, "messages", d.id), {
+          seen: true
+        }, { merge: true });
+      }
+    });
+  });
+}
+
+// TYPING
+document.getElementById("msg").addEventListener("input", async () => {
+  await setDoc(doc(db, "rooms", room, "typing", user.uid), {
+    typing: true
+  });
+});
+
+// EMOJI
+window.toggleEmoji = () => {
+  const e = document.getElementById("emoji");
+  e.style.display = e.style.display === "block" ? "none" : "block";
+};
+
+document.getElementById("emoji").onclick = (e) => {
+  document.getElementById("msg").value += e.target.textContent;
+};
+
+// LAST SEEN UPDATE
+setInterval(() => {
+  if (!user || !room) return;
+
+  setDoc(doc(db, "rooms", room, "users", user.uid), {
+    lastSeen: Date.now()
+  }, { merge: true });
+
+}, 5000);
+
+</script>
+
+</body>
+</html>
